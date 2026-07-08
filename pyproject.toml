@@ -1,0 +1,14 @@
+[project]
+name = "naver-matjip-crawler"
+version = "0.1.0"
+description = "네이버 지도에서 도시별 동네 맛집 정보를 수집하는 크롤러"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "playwright>=1.40.0",
+    "pandas>=2.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

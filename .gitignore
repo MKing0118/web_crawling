@@ -1,0 +1,55 @@
+# 가상환경
+venv/
+env/
+.venv
+*.venv
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.Python
+
+# IDE
+.vscode/
+.idea/
+.sublime-project
+.sublime-workspace
+*.iml
+*.swp
+*.swo
+*~
+
+# 프로젝트 결과물
+output/
+*.csv
+*.log
+failed_items.log
+crawler.log
+
+# 환경설정
+.env
+.env.local
+*.secret
+settings.local.json
+
+# 테스트 & 커버리지
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Playwright
+.playwright/
+
+# OS
+.DS_Store
+Thumbs.db
+.DS_Store?
+._*
+.AppleDouble
+.LSOverride
