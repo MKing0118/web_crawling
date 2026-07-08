@@ -45,12 +45,15 @@ def save_to_csv(data: List[Dict], city: str) -> str:
     total_restaurants = len(df)
 
     summary = f"\n{'='*60}\n"
-    summary += f"✓ 수집 완료!\n"
+    summary += f"[OK] 수집 완료!\n"
     summary += f"  - 총 {unique_dongs}개 동네\n"
     summary += f"  - 총 {total_restaurants}개 맛집\n"
     summary += f"  - 저장 경로: {filename}\n"
     summary += f"{'='*60}\n"
 
-    print(summary)
+    try:
+        print(summary)
+    except UnicodeEncodeError:
+        logger.info(summary)
 
     return filename

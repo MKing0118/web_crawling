@@ -2,8 +2,8 @@
 import time
 import random
 import logging
-from typing import List, Dict, Optional
-from playwright.sync_api import sync_playwright, Page
+from typing import List, Dict
+from playwright.sync_api import sync_playwright
 
 logger = logging.getLogger(__name__)
 
@@ -35,27 +35,24 @@ def search_restaurants(
                 browser = p.chromium.launch(headless=headless)
                 page = browser.new_page()
 
-                logger.info(f"[{dong}] 네이버 지도 접속 중...")
-                page.goto("https://map.naver.com", wait_until="networkidle", timeout=30000)
-                time.sleep(2)
-
                 search_query = f"{dong} {category}"
                 logger.info(f"[{dong}] 검색어: {search_query}")
 
                 try:
-                    search_input = page.wait_for_selector(
-                        "input[placeholder*='검색'], input.input_search, input[type='text']",
-                        timeout=10000
-                    )
-                    search_input.fill(search_query)
-                    time.sleep(random.uniform(1.0, 1.5))
-                    search_input.press("Enter")
-                    time.sleep(3)
+                    from urllib.parse import quote
+                    search_url = f"https://map.naver.com/v5/search/{quote(search_query)}"
+                    logger.info(f"[{dong}] 네이버 지도 접속: {search_url}")
 
-                    page.wait_for_load_state("networkidle")
+                    page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
+                    time.sleep(5)
+
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=10000)
+                    except:
+                        logger.debug(f"[{dong}] networkidle 타임아웃 (무시)")
 
                 except Exception as e:
-                    logger.error(f"[{dong}] 검색창을 찾을 수 없습니다: {e}")
+                    logger.error(f"[{dong}] 페이지 로딩 중 에러: {e}")
                     browser.close()
                     retry_count += 1
                     if retry_count < max_retries:
@@ -63,15 +60,34 @@ def search_restaurants(
                     continue
 
                 try:
+                    time.sleep(8)
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=15000)
+                    except:
+                        time.sleep(5)
+
                     last_count = 0
                     scroll_count = 0
-                    max_scroll = 15
+                    max_scroll = 10
 
                     while scroll_count < max_scroll:
                         try:
-                            items = page.locator("div.item_restaurant, div.item_cafe, li.item_restaurant").all()
-                            current_count = len(items)
+                            selectors = [
+                                "div.item_restaurant",
+                                "div.item_cafe",
+                                "li.item_restaurant",
+                                "div[class*='item_']",
+                                "div[class*='PlaceLI']"
+                            ]
 
+                            items = []
+                            for selector in selectors:
+                                found = page.locator(selector).all()
+                                if found:
+                                    items.extend(found)
+                                    break
+
+                            current_count = len(items)
                             if current_count == last_count:
                                 scroll_count += 1
                             else:
@@ -81,10 +97,19 @@ def search_restaurants(
                             logger.info(f"[{dong}] 발견된 항목: {current_count}개")
 
                             page.evaluate("""
-                                const list = document.querySelector('.list_scroll') ||
-                                           document.querySelector('.item_scroll') ||
-                                           document.querySelector('div.api_cs_scroll');
-                                if (list) list.scrollTop = list.scrollHeight;
+                                const scrollers = [
+                                    document.querySelector('.list_scroll'),
+                                    document.querySelector('.item_scroll'),
+                                    document.querySelector('div[class*="scroll"]'),
+                                    document.querySelector('ul'),
+                                    document.querySelector('.api_cs_scroll')
+                                ];
+                                for (let scroller of scrollers) {
+                                    if (scroller) {
+                                        scroller.scrollTop = scroller.scrollHeight;
+                                        break;
+                                    }
+                                }
                             """)
 
                             time.sleep(random.uniform(0.8, 1.5))
@@ -93,8 +118,13 @@ def search_restaurants(
                             logger.debug(f"[{dong}] 스크롤 중 에러: {e}")
                             scroll_count += 1
 
-                    items = page.locator("div.item_restaurant, div.item_cafe, li.item_restaurant").all()
+                    items = page.locator("div[class*='item_'], li[class*='item_']").all()
                     logger.info(f"[{dong}] 최종 항목 수: {len(items)}개")
+
+                    if not items:
+                        logger.warning(f"[{dong}] 적절한 셀렉터를 찾지 못했습니다. HTML 구조 확인 필요")
+                        page_content = page.content()
+                        logger.debug(f"페이지 HTML 길이: {len(page_content)}")
 
                     seen_urls = set()
 
@@ -104,19 +134,71 @@ def search_restaurants(
                             url = None
                             category_text = None
 
-                            name_locator = item.locator("a.name, a.item_name, .name a, span.name")
-                            if name_locator.count() > 0:
-                                name = name_locator.first.text_content()
+                            item_text = item.text_content()
+                            if not item_text or len(item_text) < 2:
+                                continue
 
-                            link_elem = item.locator("a[href*='place']")
-                            if link_elem.count() > 0:
-                                url = link_elem.first.get_attribute("href")
+                            name_candidates = [
+                                ("a.name", None),
+                                ("a.item_name", None),
+                                (".name a", None),
+                                ("span.name", None),
+                                ("a[class*='name']", None),
+                                ("a", "title"),
+                                ("span", None),
+                                (".item_title", None),
+                                (".place-name", None)
+                            ]
 
-                            cat_locator = item.locator(".category, .item_category, .item_type")
-                            if cat_locator.count() > 0:
-                                category_text = cat_locator.first.text_content()
+                            for selector, attr in name_candidates:
+                                try:
+                                    elem = item.locator(selector)
+                                    if elem.count() > 0:
+                                        if attr:
+                                            name = elem.first.get_attribute(attr)
+                                        else:
+                                            name = elem.first.text_content()
+                                        if name and len(name.strip()) > 1:
+                                            break
+                                except:
+                                    continue
 
-                            if name:
+                            link_candidates = [
+                                "a[href*='/place/']",
+                                "a[href*='naver']",
+                                "a[href]"
+                            ]
+
+                            for link_sel in link_candidates:
+                                try:
+                                    link_elem = item.locator(link_sel)
+                                    if link_elem.count() > 0:
+                                        url = link_elem.first.get_attribute("href")
+                                        if url and url.startswith("http"):
+                                            break
+                                except:
+                                    continue
+
+                            cat_candidates = [
+                                ".category",
+                                ".item_category",
+                                ".item_type",
+                                "[class*='category']",
+                                ".tag",
+                                ".item_desc"
+                            ]
+
+                            for cat_sel in cat_candidates:
+                                try:
+                                    cat_elem = item.locator(cat_sel)
+                                    if cat_elem.count() > 0:
+                                        category_text = cat_elem.first.text_content()
+                                        if category_text:
+                                            break
+                                except:
+                                    continue
+
+                            if name and len(name.strip()) > 1:
                                 name = name.strip()
                                 if url and url not in seen_urls:
                                     seen_urls.add(url)
@@ -124,9 +206,10 @@ def search_restaurants(
                                         "name": name,
                                         "category": category_text.strip() if category_text else "맛집",
                                         "dong": dong,
-                                        "url": url
+                                        "url": url if url else ""
                                     }
                                     restaurants.append(restaurant_data)
+                                    logger.debug(f"[{dong}] 추출: {name}")
 
                         except Exception as e:
                             logger.debug(f"[{dong}] 항목 파싱 실패: {e}")
